@@ -395,6 +395,8 @@ td.site{background:#fbeaea;font-weight:700}
 #dPer{min-width:230px}
 @media (max-width:480px){.cmp-row .cmp-q{min-width:0;flex-basis:100%}}
 .cmp-grid.one{grid-template-columns:1fr}
+.cmp-trend{margin:12px 0 0;padding:10px 14px;border-radius:8px;background:#f3efe4;border-left:5px solid #c3b091;font-size:1rem}
+.cmp-trend .up{color:#a3261c;font-weight:800}.cmp-trend .down{color:#2f5a22;font-weight:800}
 </style>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
 <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js" integrity="sha256-65UqrlgGoRAnKfKRuriH3eeDrOhZgZo1SCenduc+SGo=" crossorigin="" defer></script>
@@ -516,6 +518,7 @@ td.site{background:#fbeaea;font-weight:700}
         <div id="cBoxes" class="cmp-boxes"></div>
         <div id="cVerdict" class="cmp-verdict"></div>
       </div>
+      <p id="cTrend" class="cmp-trend hidden"></p>
       <p id="cText" class="rep-text"></p>
       <div class="cmp-grid">
         <div id="cMonthsWrap"><h3>Mês a mês</h3><div id="cMonths" class="gbars short"></div><p id="cLegend" class="legend"></p></div>
@@ -1901,10 +1904,11 @@ function fillCmpSelects() {
 }
 function pickPeriod(p) {
   const per = $(`#${p}Per`).value, y = +$(`#${p}Year`).value, q = +$(`#${p}Q`).value, sm = +$(`#${p}S`).value, mo = +$(`#${p}Month`).value, cur = today().slice(0, 7);
-  const months = (per === 'mes' ? [ymKey(y, mo)] : per === 'trimestre' ? [1, 2, 3].map(i => ymKey(y, q * 3 + i)) : per === 'semestre' ? [1, 2, 3, 4, 5, 6].map(i => ymKey(y, sm * 6 + i)) : Array.from({ length: 12 }, (_, i) => ymKey(y, i + 1))).filter(m => m <= cur);
+  const all = per === 'mes' ? [ymKey(y, mo)] : per === 'trimestre' ? [1, 2, 3].map(i => ymKey(y, q * 3 + i)) : per === 'semestre' ? [1, 2, 3, 4, 5, 6].map(i => ymKey(y, sm * 6 + i)) : Array.from({ length: 12 }, (_, i) => ymKey(y, i + 1));
+  const months = all.filter(m => m <= cur);
   const label = per === 'mes' ? `${MESL[mo - 1]} de ${y}` : per === 'trimestre' ? `${QLAB[q]} de ${y}` : per === 'semestre' ? `${SLAB[sm]} de ${y}` : `Ano de ${y}`;
   const short = per === 'mes' ? `${MESES[mo - 1]}/${y}` : per === 'trimestre' ? `${q + 1}º tri/${y}` : per === 'semestre' ? `${sm + 1}º sem/${y}` : String(y);
-  return { per, months, label, short, full: per === 'mes' ? 1 : per === 'trimestre' ? 3 : per === 'semestre' ? 6 : 12 };
+  return { per, all, months, label, short, full: per === 'mes' ? 1 : per === 'trimestre' ? 3 : per === 'semestre' ? 6 : 12 };
 }
 function renderCmp() {
   fillCmpSelects();
@@ -1913,12 +1917,19 @@ function renderCmp() {
   $('#cScope').textContent = scopeTxt;
   if (!A.length) {
     $('#cBoxes').innerHTML = ''; $('#cVerdict').className = 'cmp-verdict eq'; $('#cVerdict').innerHTML = `<span class="w">Período ainda não começou</span><span class="n">${esc(PA.label)}</span>`;
-    $('#cText').textContent = ''; $('#cMonthsWrap').classList.add('hidden'); $('#cTable').innerHTML = ''; return;
+    $('#cText').textContent = ''; $('#cTrend').classList.add('hidden'); $('#cMonthsWrap').classList.add('hidden'); $('#cTable').innerHTML = ''; return;
   }
   let PB;
-  if (same) { const yb = +A[0].slice(0, 4) - 1; PB = { months: A.map(minusYear), label: PA.label.replace(/\d{4}$/, yb), short: PA.short.replace(/\d{4}$/, yb), same: true }; }
+  if (same) { const yb = +A[0].slice(0, 4) - 1; PB = { per: PA.per, all: PA.all.map(minusYear), months: A.map(minusYear), label: PA.label.replace(/\d{4}$/, yb), short: PA.short.replace(/\d{4}$/, yb), same: true }; }
   else PB = pickPeriod('d');
-  const B = PB.months;
+  let B = PB.months;
+  // período escolhido ainda em andamento (ex.: 2º semestre de 2026 até novembro):
+  // compara com os MESMOS meses do outro período e projeta a tendência para o período completo
+  const running = A.length < PA.full, sliceB = running && !same && PB.per === PA.per && B.length === PB.full;
+  const Bfull = running ? PB.all : null;
+  if (sliceB) B = B.slice(0, A.length);
+  const showSlice = sliceB || (same && running);
+  const bSlice = showSlice ? `${MESES[+B[0].slice(5) - 1]}–${MESES[+B[B.length - 1].slice(5) - 1]} de ${B[0].slice(0, 4)}` : '';
   const city = $('#hCity').value, nb = $('#hNb').value, I = homIndex(nb), cities = city ? [city] : homCities();
   const first = homFirstMonth(), noB = !B.length || B[B.length - 1] < first;
   const val = (ms, c) => ms.reduce((a, ym) => a + homValue(I, ym, c, nb), 0);
@@ -1927,13 +1938,13 @@ function renderCmp() {
   const a = tot(A), b = noB ? 0 : tot(B), ma = a / A.length, mb = noB ? 0 : b / (B.length || 1);
   const x = avgMode ? ma : a, y = avgMode ? mb : b, d = x - y, vc = d > 0 ? 'up' : d < 0 ? 'down' : 'eq';
   const f1 = n => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
-  const partial = A[A.length - 1] === today().slice(0, 7) && A.length < PA.full, la = PA.label + (partial ? ' (até hoje)' : ''), lb = PB.label;
+  const partial = running, la = PA.label + (partial ? ' (até hoje)' : ''), lb = showSlice ? `${bSlice} (mesmos meses do ${PB.label.replace(/^Ano/, 'ano')})` : PB.label;
   const cap = t => t[0].toUpperCase() + t.slice(1);
   $('#cBoxes').innerHTML = `<div class="cmp-box a"><span>${esc(la)} <em>período escolhido</em></span><b>${fmtN(a)}</b><small>${a === 1 ? 'vítima' : 'vítimas'} de homicídio${avgMode ? ` · média ${f1(ma)}/mês` : ''}</small></div>
     <div class="cmp-vs">×</div>
-    <div class="cmp-box b"><span>${esc(lb)} <em>${same ? 'mesmo período do ano anterior' : 'período de comparação'}</em></span><b>${noB ? '–' : fmtN(b)}</b><small>${noB ? 'sem dados para esse período' : (b === 1 ? 'vítima' : 'vítimas') + ' de homicídio' + (avgMode ? ` · média ${f1(mb)}/mês` : '')}</small></div>`;
+    <div class="cmp-box b"><span>${esc(showSlice ? bSlice : lb)} <em>${showSlice ? `mesmos meses do ${esc(PB.label.replace(/^Ano/, 'ano'))}` : same ? 'mesmo período do ano anterior' : 'período de comparação'}</em></span><b>${noB ? '–' : fmtN(b)}</b><small>${noB ? 'sem dados para esse período' : (b === 1 ? 'vítima' : 'vítimas') + ' de homicídio' + (avgMode ? ` · média ${f1(mb)}/mês` : '')}</small></div>`;
   // como citar o período B no meio da frase: "em março de 2024", "no 1º semestre (jan–jun) de 2024", "em 2023"
-  const bName = same ? `o mesmo período de ${B[0].slice(0, 4)}` : PB.per === 'ano' ? lb.replace(/^Ano de /, '') : PB.per === 'mes' ? lb.toLowerCase() : 'o ' + lb;
+  const bName = same ? `o mesmo período de ${B[0].slice(0, 4)}${running ? ` (${bSlice.replace(/ de \d{4}$/, '')})` : ''}` : sliceB ? `o período de ${bSlice}` : PB.per === 'ano' ? lb.replace(/^Ano de /, '') : PB.per === 'mes' ? lb.toLowerCase() : 'o ' + lb;
   const art = same || PB.per === 'trimestre' || PB.per === 'semestre';
   const bIn = (art ? 'n' : 'em ') + bName, ref = (art ? 'a' : 'a ') + bName;
   const v = $('#cVerdict');
@@ -1955,6 +1966,13 @@ function renderCmp() {
     if (up.length) txt += ` Maior aumento: ${up[0][0]} (+${fm(up[0][1])}).`;
     if (dn.length) txt += ` Maior redução: ${dn[0][0]} (−${fm(dn[0][1])}).`;
   }
+  // tendência: no ritmo atual, como o período fecharia × o outro período completo
+  let trend = '';
+  if (running && !noB && Bfull && Bfull[Bfull.length - 1] >= first && Bfull[Bfull.length - 1] < today().slice(0, 7)) {
+    const proj = Math.round(ma * PA.full), bf = tot(Bfull), td = proj - bf, bfName = same ? PB.label : PB.label;
+    trend = `<strong>Tendência:</strong> mantida a média atual (${f1(ma)} por mês), o ${PA.label.replace(/^Ano/, 'ano')} fecharia com cerca de <strong>${fmtN(proj)}</strong> ${proj === 1 ? 'vítima' : 'vítimas'}, contra ${fmtN(bf)} no ${bfName.replace(/^Ano/, 'ano').replace(/^(Janeiro|Fevereiro|Março|Abril|Maio|Junho|Julho|Agosto|Setembro|Outubro|Novembro|Dezembro)/, m => m.toLowerCase())} completo — <span class="${td > 0 ? 'up' : td < 0 ? 'down' : 'eq'}">${td === 0 ? 'estável' : `${td > 0 ? '▲ tendência de aumento' : '▼ tendência de redução'}${bf ? ' de ' + pct(td / bf * 100) : ''}`}</span>.`;
+  }
+  $('#cTrend').innerHTML = trend; $('#cTrend').classList.toggle('hidden', !trend);
   $('#cText').textContent = txt;
   // mês a mês (só quando os dois períodos têm o mesmo nº de meses)
   const show = !noB && !avgMode && A.length > 1 && A.length <= 24;
@@ -1977,7 +1995,7 @@ function renderCmp() {
       <p class="muted small">Períodos de durações diferentes: a variação é calculada pela média por mês. A = ${esc(PA.label)} · B = ${esc(lb)}.</p>` : '<p class="nodata">Nenhum homicídio nos dois períodos.</p>';
     return;
   }
-  $('#cTable').innerHTML = rows.length ? `<table><thead><tr><th>Município</th><th class="n">${esc(PA.short)}</th><th class="n">${esc(PB.short)}</th><th class="n">Diferença</th><th class="n">Variação</th></tr></thead><tbody>${rows.map(([c, p, q]) => { const dd = p - q, k = kc(dd); return `<tr><td>${esc(c)}</td><td class="n"><strong>${fmtN(p)}</strong></td><td class="n">${fmtN(q)}</td><td class="n ${k}">${dd > 0 ? '+' : dd < 0 ? '−' : ''}${fmtN(Math.abs(dd))}</td><td class="n ${k}"><strong>${vtxt(p, q)}</strong></td></tr>`; }).join('')}
+  $('#cTable').innerHTML = rows.length ? `<table><thead><tr><th>Município</th><th class="n">${esc(PA.short)}</th><th class="n">${esc(showSlice ? bSlice.replace(' de ', '/') : PB.short)}</th><th class="n">Diferença</th><th class="n">Variação</th></tr></thead><tbody>${rows.map(([c, p, q]) => { const dd = p - q, k = kc(dd); return `<tr><td>${esc(c)}</td><td class="n"><strong>${fmtN(p)}</strong></td><td class="n">${fmtN(q)}</td><td class="n ${k}">${dd > 0 ? '+' : dd < 0 ? '−' : ''}${fmtN(Math.abs(dd))}</td><td class="n ${k}"><strong>${vtxt(p, q)}</strong></td></tr>`; }).join('')}
     <tr class="total"><td>Total</td><td class="n">${fmtN(a)}</td><td class="n">${fmtN(b)}</td><td class="n ${vc}">${d > 0 ? '+' : d < 0 ? '−' : ''}${fmtN(Math.abs(d))}</td><td class="n ${vc}">${vtxt(a, b)}</td></tr></tbody></table>
     <p class="muted small">"novo" = não houve homicídio no período de comparação.</p>` : '<p class="nodata">Nenhum homicídio nos dois períodos.</p>';
 }
