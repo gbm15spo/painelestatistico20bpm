@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool
 from werkzeug.exceptions import HTTPException
-from core import validate_record, record_from_row, pdf_preview, COUNT_FIELDS, norm_bairro, bairro_key, canon_bairros, norm_city, parse_cvli_xlsx
+from core import validate_record, record_from_row, pdf_preview, COUNT_FIELDS, norm_bairro, bairro_key, canon_bairros, norm_city, norm_cia, parse_cvli_xlsx
 
 HERE = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=None)
@@ -127,6 +127,13 @@ def _initialize_once():
         c.execute(text('''CREATE TABLE IF NOT EXISTS login_limits (
           key TEXT PRIMARY KEY, attempts INTEGER NOT NULL, window_started BIGINT NOT NULL
         )'''))
+        # CETO passou a ser a 6ª CIA: unifica as ocorrências já gravadas (e grafias como "6a cia")
+        moved=0
+        for (cia,) in c.execute(text('SELECT DISTINCT cia FROM records')).fetchall():
+            new=norm_cia(cia)
+            if new and new!=cia:
+                moved+=c.execute(text('UPDATE records SET cia=:n WHERE cia=:o'),{'n':new,'o':cia}).rowcount or 0
+        if moved:log(c,'sistema','Unificou CIA','CETO → 6ª CIA',f'{moved} ocorrência(s) passaram para 6ª CIA (CETO e 6ª CIA são a mesma companhia).')
 
 
 def query_one(sql, params=None):

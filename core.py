@@ -68,6 +68,17 @@ _CITY_KEYS = {re.sub(r'[^A-Z]', '', normal(c)): c for c in _CITIES}
 _CITY_KEYS['CELJOAOSA'] = 'Coronel João Sá'
 
 
+def norm_cia(name):
+    """Padroniza a CIA: "6a cia", "6º CIA" -> "6ª CIA". A CETO passou a ser a 6ª CIA (mesma companhia)."""
+    s = ' '.join(str(name or '').split())
+    if not s:
+        return s
+    if re.search(r'\bCETO\b', normal(s)):
+        return '6ª CIA'
+    m = re.fullmatch(r'(\d{1,2})\s*[AO°\.]?\s*(?:CIA|COMPANHIA|CIA\s*PM|CIPM)', normal(s).replace('ª', 'A').replace('º', 'O'))
+    return f'{int(m.group(1))}ª CIA' if m else s
+
+
 def norm_city(name):
     """Grafia padrão do município (com acento); nomes desconhecidos ficam como vieram, só com espaços acertados."""
     s = re.sub(r'\s+', ' ', str(name or '')).strip(' ,.;-')
@@ -380,13 +391,13 @@ def pdf_preview(data: bytes):
         if cia_match:
             cia = cia_match.group(1) + 'ª CIA'
         elif re.search(r'\bCETO\b', responsible, re.I):
-            cia = 'CETO'  # ex.: "CETO/3º PEL MOTOPATRULHAMENTO"
+            cia = '6ª CIA'  # CETO = 6ª CIA (ex.: "CETO/3º PEL MOTOPATRULHAMENTO")
         else:
             cia = 'Não informada (avulsa)'
         warnings = []
         if cia == 'Não informada (avulsa)':
             if 'MOTOPATRULHAMENTO' in normal(piece) or 'MOTO PATRULHAMENTO' in normal(piece):
-                warnings.append('A ocorrência é avulsa, mas o texto menciona motopatrulhamento (possível CETO). Confirme a CIA.')
+                warnings.append('A ocorrência é avulsa, mas o texto menciona motopatrulhamento (possível 6ª CIA). Confirme a CIA.')
             else:
                 warnings.append('CIA não identificada no campo responsável. Confirme antes de salvar.')
         # ENDEREÇO may break into multiple lines, but should stop at next section field.
@@ -461,6 +472,7 @@ def validate_record(d):
         r[k] = clean_text(d.get(k), mx, k, required)
     r['neighborhood'] = norm_bairro(r['neighborhood'])
     r['city'] = norm_city(r['city']) or r['city']
+    r['cia'] = norm_cia(r['cia'])
     grupo = clean_text(d.get('grupo'), 20, 'grupo')
     r['grupo'] = grupo if grupo in GROUPS else auto_group(r['kind'])
     # Coordenada exata da ocorrência (opcional; visível só ao administrador)
@@ -528,6 +540,7 @@ def record_from_row(row, private=False):
     d['guns'] = json.loads(d.pop('guns'))
     d['neighborhood'] = norm_bairro(d.get('neighborhood'))
     d['city'] = norm_city(d.get('city')) or d.get('city', '')
+    d['cia'] = norm_cia(d.get('cia'))
     if d.get('crime_category') == 'homicidio' and not d.get('vitimas'): d['vitimas'] = 1
     d['grupo'] = d.get('grupo') if d.get('grupo') in GROUPS else auto_group(d.get('kind', ''))
     if not private:
