@@ -397,6 +397,16 @@ td.site{background:#fbeaea;font-weight:700}
 .cmp-grid.one{grid-template-columns:1fr}
 .cmp-trend{margin:12px 0 0;padding:10px 14px;border-radius:8px;background:#f3efe4;border-left:5px solid #c3b091;font-size:1rem}
 .cmp-trend .up{color:#a3261c;font-weight:800}.cmp-trend .down{color:#2f5a22;font-weight:800}
+
+/* Exclusão de município (2 passos) */
+.ce-delbox{margin:12px 0;padding:14px 16px;border:2px solid #a3261c;border-radius:8px;background:#fdf3f2}
+.ce-delbox h3{margin:0 0 8px;color:#a3261c;font-size:1rem}
+.ce-opt{flex-direction:row;align-items:center;gap:8px;margin:6px 0;color:var(--text)}
+.ce-opt input{width:18px;height:18px}
+.ce-warn{background:#fbe1de;border-radius:6px;padding:8px 10px}
+.ce-delbox input[type=text]{max-width:320px}
+.ce-delbox .btn.danger,.ce .btn.danger{background:#a3261c;border-color:#a3261c;color:#fff}.ce-delbox .btn.danger:disabled{opacity:.45;cursor:not-allowed}
+.ce .btn.sm{padding:3px 8px;font-size:.75rem}
 </style>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="" defer></script>
 <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js" integrity="sha256-65UqrlgGoRAnKfKRuriH3eeDrOhZgZo1SCenduc+SGo=" crossorigin="" defer></script>
@@ -548,6 +558,7 @@ td.site{background:#fbeaea;font-weight:700}
       <p class="muted small">Números de vítimas por município e mês, como na planilha. Os casos lançados no site não aparecem aqui: eles continuam somando pela regra do maior número. Toda alteração fica registrada na Auditoria.</p>
       <div class="row-inline"><label>Ano<select id="ceYear"></select></label><select id="ceAdd" aria-label="Incluir município"></select></div>
       <div id="ceGrid" class="table-wrap"></div>
+      <div id="ceDel" class="ce-delbox hidden"></div>
       <div class="row-inline"><button type="button" class="btn ghost" id="ceUndo">Desfazer alterações</button><button type="button" class="btn primary" id="ceSave">Salvar alterações</button></div>
     </div>
     <div class="card noprint hidden" data-auth>
@@ -2106,10 +2117,11 @@ function renderCvliEdit(keepYear) {
   const extra = (S.ceExtra || []).filter(c => !S.cvli.some(x => x.year === y && x.municipio === c));
   const cities = uniq([...S.cvli.filter(x => x.year === y).map(x => x.municipio), ...extra]);
   $('#ceAdd').innerHTML = '<option value="">+ Incluir município…</option>' + HOM_ALL.filter(c => !cities.includes(c)).map(c => `<option>${esc(c)}</option>`).join('');
-  $('#ceGrid').innerHTML = `<table class="matrix ce"><thead><tr><th>Município</th>${MESES.map(m => `<th class="n">${m}</th>`).join('')}<th class="n">Total</th></tr></thead><tbody>${cities.map(c => {
+  $('#ceGrid').innerHTML = `<table class="matrix ce"><thead><tr><th>Município</th>${MESES.map(m => `<th class="n">${m}</th>`).join('')}<th class="n">Total</th><th class="noprint"></th></tr></thead><tbody>${cities.map(c => {
     const cells = MESES.map((_, i) => { const m = i + 1, fut = ymKey(y, m) > cur, val = data.get(c + '|' + m); return `<td><input type="number" min="0" max="999" step="1" inputmode="numeric" data-c="${esc(c)}" data-m="${m}" data-o="${val ?? ''}" value="${fut ? '' : val ?? 0}"${fut ? ' disabled' : ''}></td>`; }).join('');
-    return `<tr><td><strong>${esc(c)}</strong></td>${cells}<td class="n ce-t"></td></tr>`; }).join('')}
-    <tr class="total"><td>Total</td>${MESES.map((_, i) => `<td class="n ce-mt" data-m="${i + 1}"></td>`).join('')}<td class="n ce-gt"></td></tr></tbody></table>`;
+    return `<tr><td><strong>${esc(c)}</strong></td>${cells}<td class="n ce-t"></td><td><button type="button" class="btn sm danger ce-del" data-c="${esc(c)}" title="Excluir ${esc(c)} da planilha">Excluir</button></td></tr>`; }).join('')}
+    <tr class="total"><td>Total</td>${MESES.map((_, i) => `<td class="n ce-mt" data-m="${i + 1}"></td>`).join('')}<td class="n ce-gt"></td><td></td></tr></tbody></table>`;
+  $('#ceDel').classList.add('hidden');
   ceTotals();
 }
 function ceTotals() {
@@ -2121,6 +2133,41 @@ function ceTotals() {
   ins.forEach(i => i.classList.toggle('chg', isChg(i)));
   $('#ceSave').textContent = ch.length ? `Salvar ${pl(ch.length, 'alteração', 'alterações')}` : 'Salvar alterações';
 }
+/* Exclusão de município: confirmação em dois passos (escolher o alcance → digitar o nome) */
+function ceDelStart(city) {
+  if ($$('#ceGrid input.chg').length) return notify('Há alterações não salvas na tabela. Salve ou desfaça antes de excluir um município.', 'error');
+  const y = +$('#ceYear').value, sum = f => S.cvli.filter(f).reduce((a, x) => a + x.total, 0);
+  const nYear = sum(x => x.municipio === city && x.year === y), nAll = sum(x => x.municipio === city);
+  const yearsWith = uniq(S.cvli.filter(x => x.municipio === city).map(x => String(x.year)));
+  const box = $('#ceDel'); box.dataset.c = city; box.classList.remove('hidden');
+  box.innerHTML = `<h3>Excluir ${esc(city)} — passo 1 de 2</h3>
+    <p>O que você quer excluir?</p>
+    <label class="ce-opt"><input type="radio" name="ceScope" value="${y}" checked> Só os números de <strong>${y}</strong> (${pl(nYear, 'vítima', 'vítimas')})</label>
+    <label class="ce-opt"><input type="radio" name="ceScope" value="todos"> Em <strong>todos os anos</strong> — ${esc(yearsWith.join(', '))} (${pl(nAll, 'vítima', 'vítimas')})</label>
+    <p class="muted small">Os homicídios lançados no site (com bairro) desse município não são apagados.</p>
+    <div class="row-inline"><button type="button" class="btn ghost" data-ce="cancel">Cancelar</button><button type="button" class="btn" data-ce="next">Continuar</button></div>`;
+  box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+function ceDelStep2() {
+  const box = $('#ceDel'), city = box.dataset.c, scope = $('input[name=ceScope]:checked', box).value;
+  const y = scope === 'todos' ? null : +scope, n = S.cvli.filter(x => x.municipio === city && (y === null || x.year === y)).reduce((a, x) => a + x.total, 0);
+  box.dataset.y = scope;
+  box.innerHTML = `<h3>Excluir ${esc(city)} — passo 2 de 2</h3>
+    <p class="ce-warn">Atenção: serão apagados os números de <strong>${esc(city)}</strong> ${y === null ? 'em <strong>todos os anos</strong>' : `em <strong>${y}</strong>`} (${pl(n, 'vítima', 'vítimas')}). Os totais do painel e dos relatórios vão mudar.</p>
+    <label>Para confirmar, digite o nome do município: <strong>${esc(city)}</strong><input type="text" id="ceDelName" autocomplete="off" placeholder="${esc(city)}"></label>
+    <div class="row-inline"><button type="button" class="btn ghost" data-ce="cancel">Cancelar</button><button type="button" class="btn danger" data-ce="go" disabled>Excluir definitivamente</button></div>`;
+  $('#ceDelName').focus();
+}
+async function ceDelGo() {
+  const box = $('#ceDel'), city = box.dataset.c, scope = box.dataset.y, btn = $('[data-ce=go]', box);
+  btn.disabled = true;
+  try {
+    const j = await api('/api/cvli/delete', { method: 'POST', body: { municipio: city, year: scope, confirm: $('#ceDelName').value } });
+    notify(`${city} excluído da planilha${scope === 'todos' ? ' (todos os anos)' : ' em ' + scope}: ${pl(j.months, 'mês', 'meses')}, ${pl(j.total, 'vítima', 'vítimas')}. Os números antigos ficaram guardados na Auditoria.`);
+    await loadCvli(); renderHom(); renderCvliEdit($('#ceYear').value);
+  } catch (e) { notify(e.message, 'error'); btn.disabled = false; }
+}
+
 async function saveCvliEdit() {
   const y = +$('#ceYear').value;
   const values = $$('#ceGrid input').filter(i => !i.disabled && (+i.value || 0) !== (i.dataset.o === '' ? 0 : +i.dataset.o))
@@ -2229,6 +2276,9 @@ function bind() {
   $('#ceGrid').addEventListener('input', ceTotals);
   $('#ceAdd').addEventListener('change', e => { if (!e.target.value) return; (S.ceExtra = S.ceExtra || []).push(e.target.value); renderCvliEdit($('#ceYear').value); });
   $('#ceSave').addEventListener('click', saveCvliEdit);
+  $('#ceGrid').addEventListener('click', e => { const b = e.target.closest('.ce-del'); if (b) ceDelStart(b.dataset.c); });
+  $('#ceDel').addEventListener('click', e => { const a = e.target.closest('[data-ce]'); if (!a) return; if (a.dataset.ce === 'cancel') $('#ceDel').classList.add('hidden'); if (a.dataset.ce === 'next') ceDelStep2(); if (a.dataset.ce === 'go') ceDelGo(); });
+  $('#ceDel').addEventListener('input', e => { if (e.target.id === 'ceDelName') $('[data-ce=go]', $('#ceDel')).disabled = nrm(e.target.value.trim()) !== nrm($('#ceDel').dataset.c); });
   $('#ceUndo').addEventListener('click', () => { S.ceExtra = []; renderCvliEdit($('#ceYear').value); });
   $('#hCases').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr && e.target.closest('[data-hedit]')) openEdit(tr.dataset.id); });
   document.addEventListener('change', e => { if (e.target.matches('select[name=crime_category]')) { const box = $('.hom-box', e.target.closest('.editor') || document); if (box) box.classList.toggle('hidden', !['homicidio', 'tentativa_homicidio'].includes(e.target.value)); } });

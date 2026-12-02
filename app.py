@@ -409,6 +409,35 @@ def api_cvli_save():
         if changes:log(c,s['username'],'Editou números de homicídios',str(year),'; '.join(changes)[:1900])
     return jsonify({'ok':True,'changed':len(changes)})
 
+
+@app.post('/api/cvli/delete')
+def api_cvli_delete():
+    # Exclui um município da planilha de homicídios (um ano ou todos). Somente Administrador.
+    # A tela pede confirmação em dois passos; aqui exige também o nome digitado igual ao município.
+    s=boss()
+    if not s:return no_access('Somente o administrador pode excluir municípios da planilha.',403)
+    body=json_body()
+    city=norm_city(str(body.get('municipio') or '')[:80])
+    if not city:raise ValueError('Município inválido.')
+    if norm_city(str(body.get('confirm') or '')[:80])!=city:raise ValueError('Para excluir, digite o nome do município exatamente como aparece.')
+    year=body.get('year')
+    params={'m':city}
+    where='municipio=:m'
+    if year not in (None,'','todos'):
+        try:year=int(year)
+        except (TypeError,ValueError):raise ValueError('Ano inválido.')
+        where+=' AND year=:y';params['y']=year
+    else:year=None
+    with database().begin() as c:
+        rows=c.execute(text(f'SELECT year,month,total FROM cvli_monthly WHERE {where} ORDER BY year,month'),params).fetchall()
+        if not rows:raise ValueError('Não há números desse município para excluir.')
+        c.execute(text(f'DELETE FROM cvli_monthly WHERE {where}'),params)
+        total=sum(int(r[2]) for r in rows)
+        backup='; '.join(f'{int(r[1]):02d}/{int(r[0])}={int(r[2])}' for r in rows if int(r[2]))  # guarda os números para poder recolocar
+        log(c,s['username'],'Excluiu município da planilha de homicídios',f"{city} — {year or 'todos os anos'}",
+            f'{len(rows)} mês(es), {total} vítima(s) removida(s). Valores: {backup or "todos zerados"}')
+    return jsonify({'ok':True,'months':len(rows),'total':total})
+
 @app.get('/api/geo')
 def api_geo():
     # Posição (lat/lon) de cada bairro para o mapa. Não contém dados de ocorrências.
